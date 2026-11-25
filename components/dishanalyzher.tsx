@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import ImageInput from "./ImageInput";
+import { postForJson } from "../lib/api";
 import { resizeImage } from "../lib/image";
-import type { DishAnalysis } from "../lib/dish.ts";
+import type { DishAnalysis } from "../lib/dish";
 
 type Props = {
   /** Dipanggil saat pengguna ingin memakai bahan hasil analisis di tab Cari Resep. */
@@ -29,9 +30,7 @@ export default function DishAnalyzer({ onUseIngredients }: Props) {
       if (image) formData.append("image", await resizeImage(image), "makanan.jpg");
       if (name.trim()) formData.append("name", name.trim());
 
-      const response = await fetch("/api/analyze-dish", { method: "POST", body: formData });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Gagal menganalisis makanan.");
+      const data = await postForJson<{ analysis: DishAnalysis }>("/api/analyze-dish", { body: formData });
 
       setResult(data.analysis);
     } catch (analyzeError) {

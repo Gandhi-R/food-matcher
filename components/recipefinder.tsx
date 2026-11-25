@@ -4,9 +4,10 @@ import { useState } from "react";
 import ImageInput from "./ImageInput";
 import IngredientEditor from "./ingredientseditor";
 import RecipeCard from "./Recipecard";
+import { postForJson } from "../lib/api";
 import { resizeImage } from "../lib/image";
 import { type Ingredient, mergeIngredients } from "../lib/ingredients";
-import type { Recipe } from "../lib/recipes";
+import { CATEGORIES, type Category, type Recipe } from "../lib/recipes";
 
 type Props = {
   ingredients: Ingredient[];
@@ -18,6 +19,7 @@ export default function RecipeFinder({ ingredients, onIngredientsChange }: Props
   const [isDetecting, setIsDetecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [category, setCategory] = useState<Category>("all");
   const [recipes, setRecipes] = useState<Recipe[] | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [recipeError, setRecipeError] = useState<string | null>(null);
@@ -39,11 +41,9 @@ export default function RecipeFinder({ ingredients, onIngredientsChange }: Props
       const formData = new FormData();
       formData.append("image", await resizeImage(image), "bahan.jpg");
 
-      const response = await fetch("/api/detect", { method: "POST", body: formData });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Gagal mendeteksi bahan.");
+      const data = await postForJson<{ ingredients: Ingredient[] }>("/api/detect", { body: formData });
 
-      const detected: Ingredient[] = data.ingredients;
+      const detected = data.ingredients;
       if (detected.length === 0) {
         setNotice("Tidak ada bahan makanan yang terdeteksi. Coba foto yang lebih jelas atau ketik manual.");
       } else {
@@ -65,13 +65,10 @@ export default function RecipeFinder({ ingredients, onIngredientsChange }: Props
     setRecipes(null);
 
     try {
-      const response = await fetch("/api/recipes", {
-        method: "POST",
+      const data = await postForJson<{ recipes: Recipe[] }>("/api/recipes", {
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ingredients: ingredients.map((item) => item.name) }),
+        body: JSON.stringify({ ingredients: ingredients.map((item) => item.name), category }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "Gagal membuat resep.");
 
       setRecipes(data.recipes);
     } catch (searchError) {
@@ -115,6 +112,27 @@ export default function RecipeFinder({ ingredients, onIngredientsChange }: Props
 
       <div>
         <h2 className="mb-2 font-serif text-lg font-semibold text-amber-950">2. Cari masakan</h2>
+
+        <div role="radiogroup" aria-label="Jenis hidangan" className="mb-3 grid grid-cols-3 gap-2">
+          {CATEGORIES.map((item) => {
+            const active = category === item.id;
+            return (
+              <button
+                key={item.id}
+                role="radio"
+                aria-checked={active}
+                onClick={() => setCategory(item.id)}
+                className={`rounded-xl border px-2 py-2 text-sm font-medium transition ${
+                  active
+                    ? "border-amber-700 bg-amber-100 text-amber-950"
+                    : "border-stone-200 bg-white text-stone-600 hover:border-amber-400"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
         <button
           onClick={handleSearchRecipes}
           disabled={ingredients.length === 0 || isSearching}
@@ -122,6 +140,10 @@ export default function RecipeFinder({ ingredients, onIngredientsChange }: Props
         >
           {isSearching ? "Mencari resep..." : "Cari Resep"}
         </button>
+        <p className="mt-2 text-xs text-stone-500">
+          Maksimal 3 resep ditampilkan per pencarian. Penggunaan pencarian juga dibatasi; coba lagi nanti
+          jika batasnya tercapai.
+        </p>
 
         {recipeError && (
           <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
