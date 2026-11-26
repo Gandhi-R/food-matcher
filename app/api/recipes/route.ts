@@ -1,5 +1,6 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
 import { NextResponse } from "next/server";
+import { generateWithFallback } from "../../../lib/gemini";
 import { rateLimit } from "../../../lib/ratelimit";
 import { type Category, isCategory } from "../../../lib/recipes";
 
@@ -72,9 +73,7 @@ export async function POST(request: Request) {
 
   // 2. Minta resep ke Gemini
   try {
-    const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL ?? "gemini-3.5-flash",
+    const response = await generateWithFallback(apiKey, {
       contents: buildPrompt(ingredients, category),
       config: {
         responseMimeType: "application/json",
@@ -133,6 +132,18 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("Gemini error:", error);
     const status = (error as { status?: number }).status;
+    if (status === 503) {
+      return NextResponse.json(
+        { error: "Server AI sedang sibuk. Coba lagi sebentar." },
+        { status: 503 },
+      );
+    }
+    if (status === 504) {
+      return NextResponse.json(
+        { error: "AI terlalu lama merespons. Coba lagi sebentar." },
+        { status: 504 },
+      );
+    }
     if (status === 429) {
       return NextResponse.json(
         { error: "Batas penggunaan gratis tercapai. Coba lagi beberapa menit lagi." },
