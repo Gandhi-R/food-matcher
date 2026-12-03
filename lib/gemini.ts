@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 type GenerateParams = Parameters<GoogleGenAI["models"]["generateContent"]>[0];
 
@@ -9,6 +9,14 @@ const PRIMARY_WITH_FALLBACK_MS = 16_000;
 
 // Error sementara yang layak dicoba ulang
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+
+// Opsional: GEMINI_THINKING_LEVEL (minimal, low, medium, high) untuk mempercepat model "thinking".
+const THINKING_LEVELS: Record<string, ThinkingLevel> = {
+  minimal: ThinkingLevel.MINIMAL,
+  low: ThinkingLevel.LOW,
+  medium: ThinkingLevel.MEDIUM,
+  high: ThinkingLevel.HIGH,
+};
 
 function getStatus(error: unknown): number | undefined {
   return (error as { status?: number }).status;
@@ -37,6 +45,9 @@ export async function generateWithFallback(apiKey: string, params: Omit<Generate
   const hasFallback = Boolean(fallback) && fallback !== primary;
   const models = [primary, hasFallback ? (fallback as string) : primary];
 
+  const thinkingLevel = THINKING_LEVELS[(process.env.GEMINI_THINKING_LEVEL ?? "").trim().toLowerCase()];
+  let useThinking = thinkingLevel !== undefined;
+
   const ai = new GoogleGenAI({ apiKey });
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   let lastError: unknown;
@@ -48,11 +59,27 @@ export async function generateWithFallback(apiKey: string, params: Omit<Generate
     const isFirst = attempt === 0;
     const timeoutMs = isFirst && hasFallback ? Math.min(PRIMARY_WITH_FALLBACK_MS, remaining) : remaining;
 
+    const config = useThinking
+      ? { ...params.config, thinkingConfig: { ...params.config?.thinkingConfig, thinkingLevel } }
+      : params.config;
+
     try {
-      return await withTimeout(ai.models.generateContent({ ...params, model: models[attempt] }), timeoutMs);
+      return await withTimeout(
+        ai.models.generateContent({ ...params, config, model: models[attempt] }),
+        timeoutMs,
+      );
     } catch (error) {
       lastError = error;
       const status = getStatus(error);
+
+      // Model yang tidak mendukung pengaturan thinking menolak dengan 400: ulangi tanpa pengaturan itu.
+      if (status === 400 && useThinking) {
+        console.error(`Gemini (${models[attempt]}) menolak GEMINI_THINKING_LEVEL, mencoba tanpa pengaturan itu.`);
+        useThinking = false;
+        attempt -= 1;
+        continue;
+      }
+
       console.error(`Gemini attempt ${attempt + 1} (${models[attempt]}) failed:`, status ?? error);
       if (status === undefined || !RETRYABLE.has(status)) throw error;
     }
